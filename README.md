@@ -28,7 +28,7 @@ The installable plugin is in [`diffbot/`](diffbot/). Its [README](diffbot/README
 
 Saving the credential checks `GET https://api.diffbot.com/v4/account?days=1`. Get a free token at [app.diffbot.com/get-started](https://app.diffbot.com/get-started).
 
-The plugin covers the `diffbot` 3.4.1 sync client. Enhance, Bulk Extract, Custom API management, crawl pause/restart, and the file-writing ontology refresh are not included. See SUBMISSION.md.
+The plugin covers the `diffbot` sync client pinned in `diffbot/requirements.txt`. Enhance, Bulk Extract, Custom API management, crawl pause/restart, and the file-writing ontology refresh are not included. See SUBMISSION.md.
 
 All HTTP goes through the [Diffbot Python SDK](https://github.com/diffbot/diffbot-python) (`diffbot.Diffbot`), behind a transport that refuses private, loopback, and cloud-metadata hosts.
 
@@ -38,15 +38,15 @@ Python 3.12+:
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements-dev.txt   # dify_plugin, pytest, and diffbot==3.4.1
+pip install -r requirements-dev.txt   # dify_plugin, pytest, and the diffbot pin from diffbot/requirements.txt
 pytest -q
 ```
 
-`diffbot/requirements.txt` pins `diffbot==3.4.1`, which is on PyPI. `requirements-dev.txt` does not contain a machine-local path.
+The exact `diffbot` SDK pin lives in `diffbot/requirements.txt`, which is on PyPI. `requirements-dev.txt` includes that file and does not contain a machine-local path.
 
-The tests serve every request from `httpx.MockTransport` and make no Diffbot calls. The wiring tests run against the pinned SDK (`diffbot==3.4.1`) and its native `verify_token`, `crawl_download`, and extract options.
+The tests serve every request from `httpx.MockTransport` and make no Diffbot calls. The wiring tests run against the pinned SDK in `diffbot/requirements.txt` and its native `verify_token`, `crawl_download`, and extract options.
 
-GitHub CI (`.github/workflows/test.yml`) installs `diffbot/requirements.txt`, including `diffbot==3.4.1`, and runs the full suite.
+GitHub CI (`.github/workflows/test.yml`) installs `diffbot/requirements.txt` and runs the full suite.
 
 ## Release
 
@@ -74,9 +74,11 @@ The workflow does not sign the package and does not submit it to the Dify Market
 For local testing, install the Dify plugin CLI from [langgenius/dify-plugin-daemon](https://github.com/langgenius/dify-plugin-daemon) and run from the repository root:
 
 ```bash
-dify plugin package ./diffbot -o dist/diffbot-0.2.0.difypkg
-dify plugin checksum dist/diffbot-0.2.0.difypkg
+dify plugin package ./diffbot -o dist/diffbot-<version>.difypkg
+dify plugin checksum dist/diffbot-<version>.difypkg
 ```
+
+`<version>` is the plugin version from the [latest release](https://github.com/diffbot/dify-diffbot/releases/latest), as in the `diffbot-<version>.difypkg` name above.
 
 `dist/` is ignored by git. The package is unsigned, whether built locally or by the release workflow; Dify signs marketplace builds after review. Self-hosted Dify rejects unsigned installs (local file or GitHub) unless an administrator trusts a signature or turns off verification. Signing commands are in `diffbot/README.md`. Never commit a private key.
 

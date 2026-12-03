@@ -2,7 +2,7 @@
 
 Search the public web and the Diffbot Knowledge Graph from a Dify agent or workflow.
 
-Diffbot structures pages and keeps a knowledge graph of organizations, people, and articles. This plugin covers the Diffbot Python SDK 3.4.1 feature set: web search, Ask, page extraction, raw DQL and ontology lookup, organization, people and news search, crawling, NLP, entity resolution, and account usage. A free token from [app.diffbot.com/get-started](https://app.diffbot.com/get-started) is enough to authenticate.
+Diffbot structures pages and keeps a knowledge graph of organizations, people, and articles. This plugin covers the Diffbot Python SDK feature set pinned in `requirements.txt`: web search, Ask, page extraction, raw DQL and ontology lookup, organization, people and news search, crawling, NLP, entity resolution, and account usage. A free token from [app.diffbot.com/get-started](https://app.diffbot.com/get-started) is enough to authenticate.
 
 Published by Diffbot. Source: https://github.com/diffbot/dify-diffbot. Support: support@diffbot.com.
 
@@ -55,15 +55,17 @@ Each tagged version has a GitHub Release at https://github.com/diffbot/dify-diff
 From the repository root, with the [Dify plugin CLI](https://github.com/langgenius/dify-plugin-daemon) installed:
 
 ```bash
-dify plugin package ./diffbot -o dist/diffbot-0.2.0.difypkg
+dify plugin package ./diffbot -o dist/diffbot-<version>.difypkg
 ```
+
+`<version>` is the plugin version from the [latest release](https://github.com/diffbot/dify-diffbot/releases/latest), as in the `diffbot-<version>.difypkg` name in the GitHub install section above.
 
 In Dify, open Plugins and install the `.difypkg` from a local file. Self-hosted Dify verifies signatures by default. Either install on a server that trusts a key you control, or sign the file:
 
 ```bash
 dify signature generate -f your_key_pair
-dify signature sign dist/diffbot-0.2.0.difypkg -p your_key_pair.private.pem
-dify signature verify dist/diffbot-0.2.0.signed.difypkg -p your_key_pair.public.pem
+dify signature sign dist/diffbot-<version>.difypkg -p your_key_pair.private.pem
+dify signature verify dist/diffbot-<version>.signed.difypkg -p your_key_pair.public.pem
 ```
 
 Keep the private key off this repository. Marketplace publication signs with Dify's key after review, so a third-party signature is only for Community Edition installs outside the marketplace. See [third-party signature verification](https://docs.dify.ai/en/develop-plugin/publishing/standards/third-party-signature-verification).
