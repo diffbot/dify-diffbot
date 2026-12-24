@@ -69,7 +69,7 @@ parameters:
     label:
       en_US: Custom API name
     human_description:
-      en_US: Optional name of a Custom API you already created in Diffbot (letters, digits, - and _). When set it is used instead of the page type. This plugin does not create or edit Custom APIs.
+      en_US: Optional name of a Custom API you already created in Diffbot (letters, digits, - and _). When set it is used instead of the page type. Built-in names (crawl, bulk, custom, account, search) are rejected. This plugin does not create or edit Custom APIs.
     llm_description: Leave empty.
   - name: format
     type: select

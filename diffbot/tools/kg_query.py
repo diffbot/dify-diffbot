@@ -1,5 +1,6 @@
 """Raw Diffbot Query Language (DQL) search over the Knowledge Graph."""
 
+import json
 import re
 from collections.abc import Generator
 from typing import Any
@@ -9,11 +10,10 @@ from dify_plugin.entities.tool import ToolInvokeMessage
 
 from tools.client import DiffbotError
 from tools.common import count_payload, fetch_dql, is_count_only, messages, optional_text, result_offset, result_size
-from tools.shape import fit_rows, scrub_private, summarize_lines
+from tools.shape import OUTPUT_LIMIT, fit_fields, fit_rows, scrub_private, summarize_lines
 
 MAX_QUERY = 10_000
 MAX_OPTION = 2_000
-OUTPUT_LIMIT = 200_000  # characters of JSON returned to the model
 EXPORT_LIMIT = 25 * 1024 * 1024  # bytes of a csv/xls/xlsx export file
 TYPES = {"query", "text", "queryTextFallback", "crawl"}
 JSONMODES = {"extended", "id"}
@@ -25,6 +25,27 @@ FILE_FORMATS = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 _FILENAME = re.compile(r"^[A-Za-z0-9_\-]{1,80}$")
+
+
+def _capped_response(data: dict[str, Any], query: str) -> dict[str, Any]:
+    """The JSON response within ``OUTPUT_LIMIT``: ``dql``, ``hits`` and as many ``data``
+    records as fit, then any other top-level key that still fits."""
+    payload: dict[str, Any] = {"dql": query}
+    if "hits" in data:
+        payload["hits"] = data["hits"]
+    rows: list[Any] = []
+    truncated = False
+    if isinstance(data.get("data"), list):
+        rows, truncated = fit_rows(data["data"], OUTPUT_LIMIT)
+        payload["data"] = rows
+    others = {key: value for key, value in data.items() if key not in payload}
+    kept, omitted = fit_fields(others, OUTPUT_LIMIT - len(json.dumps(rows, default=str)))
+    payload.update(kept)
+    if omitted:
+        payload["omitted_fields"] = omitted
+    payload["returned"] = len(rows)
+    payload["truncated"] = truncated or bool(omitted)
+    return payload
 
 
 def _choice(parameters: dict[str, Any], name: str, allowed: set[str]) -> str | None:
@@ -121,20 +142,17 @@ class KgQueryTool(Tool):
         else:
             if not isinstance(data, dict):
                 raise DiffbotError("Diffbot Knowledge Graph search returned an unexpected response.")
-            data = {**data, "dql": query}
             if count_only:
-                payload = {**count_payload(data), "count_only": True}
+                payload = {**count_payload({**data, "dql": query}), "count_only": True}
             else:
-                payload = scrub_private(data)
-                rows, truncated = fit_rows(payload.get("data") or [], OUTPUT_LIMIT)
-                if isinstance(payload.get("data"), list):
-                    payload["data"] = rows
-                payload["returned"] = len(rows)
-                payload["truncated"] = truncated
+                payload = _capped_response(scrub_private(data), query)
         lines = []
         if payload.get("hits") is not None:
             lines.append(f"hits: {payload['hits']}")
         if payload.get("truncated"):
-            lines.append(f"Output was cut at {OUTPUT_LIMIT} characters; lower size or narrow the query.")
+            lines.append(
+                f"Output was cut at {OUTPUT_LIMIT} characters; lower size, narrow the query, "
+                "or use col or filter to select fewer fields."
+            )
         title = "DQL count" if count_only else f"DQL returned {payload.get('returned', 0)} record(s)"
         yield from messages(self, summarize_lines(title + ".", lines), payload)

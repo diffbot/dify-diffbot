@@ -9,7 +9,7 @@ from dify_plugin.entities.tool import ToolInvokeMessage
 from tools.client import DiffbotError
 from tools.common import as_dict, make_client, mapped_errors, messages, optional_text
 from tools.dql_builder import bounded_number
-from tools.shape import summarize_lines, trim_web_search
+from tools.shape import PAGE_LOOKUP_LIMIT, TEXT_LIMIT, summarize_lines, trim_web_search
 
 SNIPPETS = {"short", "medium", "long", "full"}
 QUERY_FIELDS = ("query", "query_2", "query_3", "query_4", "query_5")
@@ -34,6 +34,7 @@ class SearchWebTool(Tool):
             if len(text) > 2000:
                 raise DiffbotError("Search query is too long (2000 characters maximum each).")
         query = queries[0]
+        page_lookup = len(queries) == 1 and _is_page_lookup(query)
 
         num_value = tool_parameters.get("num_results")
         if num_value is None or num_value == "":
@@ -44,7 +45,7 @@ class SearchWebTool(Tool):
             )
 
         snippet = optional_text(tool_parameters, "snippet_length").lower()
-        if not snippet and len(queries) == 1 and _is_page_lookup(query):
+        if not snippet and page_lookup:
             snippet = "full"  # a lone url: query asks for the stored page
         if snippet and snippet not in SNIPPETS:
             raise DiffbotError("snippet_length must be short, medium, long, or full.")
@@ -68,7 +69,7 @@ class SearchWebTool(Tool):
                 ),
                 "web search",
             )
-        payload = trim_web_search(data)
+        payload = trim_web_search(data, content_limit=PAGE_LOOKUP_LIMIT if page_lookup else TEXT_LIMIT)
         lines = []
         for index, item in enumerate(payload["results"], start=1):
             title = item.get("title") or item.get("pageUrl") or "Untitled"
@@ -79,8 +80,9 @@ class SearchWebTool(Tool):
                 lines.append(f"   {item['pageUrl']}")
             if item.get("content"):
                 lines.append(f"   {item['content'][:400]}")
+        cut = " Some were dropped to limit output size." if payload["truncated"] else ""
         summary = summarize_lines(
-            f"Diffbot web search returned {len(payload['results'])} result(s).",
+            f"Diffbot web search returned {len(payload['results'])} result(s).{cut}",
             lines,
         )
         yield from messages(self, summary, payload)
