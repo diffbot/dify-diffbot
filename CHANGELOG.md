@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.3.0] - 2026-12-24
+
+Hardening release. Still pins `diffbot==3.4.1`.
+
+### Changed
+
+- **Crawl delete is off by default.** The Crawl jobs tool has a new builder-only setting, **Allow delete**. Existing workflows that delete crawl jobs must turn it on.
+- Extract returns typed and requested fields (for example `offerPrice`, `items`, `links`) with email, phone and html fields removed, up to 20,000 characters of JSON per object. Fields left out are listed in `omitted_fields`, and each object has a `truncated` flag for its body.
+- Extract no longer falls back to raw `html` for the body. A response with no objects returns a note and its top-level key names instead of `raw_preview`.
+- `custom_api` rejects the built-in names `crawl`, `bulk`, `custom`, `account` and `search`.
+- Crawl results are scrubbed of email, phone and html fields and limited to 200,000 characters. Page text is clipped at 4,000 characters, other strings at 500, and `truncated` is set.
+- Start crawl `api_url` must be https on `diffbot.com`, with a `/v3/` path and no `token` parameter. Generated job names are now `dify-<timestamp>-<4 hex>`, and creating a crawl is never retried.
+- Crawl job names are ASCII only, checked by both crawl tools.
+- URLs containing spaces or control characters are rejected, as are shorthand, integer, octal and hex IP addresses of non-public hosts, and shared address space.
+- Longer request timeouts allow fewer retries, so that a call stays under the plugin's 300 second limit (raised from 120).
+- Memory limit raised from 64 MB to 256 MB.
+
+### Fixed
+
+- The default Markdown extract dropped the page body.
+- Web search returned at most 20 results when up to 50 were requested. Its total output is now capped, and a lone `url:` query returns up to 20,000 characters of the page.
+- Crawl delete and list reported success on an API error body.
+- `nan` was accepted as a number.
+- A missing hit count or an empty Ask answer looked like a real result. Both are now errors.
+- NLP and Resolve entities set `truncated` when entities are cut. Ask JSON output over 60,000 characters is an error. DQL JSON caps every top-level key, not only `data`.
+- Malformed URLs, over-long queries and unexpected response shapes now give plugin error messages instead of Python errors.
+- The `httpx` and `httpcore` loggers are held at WARNING, because their INFO lines include the token.
+
+### Tests and CI
+
+- Offline regression tests in `tests/test_hardening.py`, including a check that Dify can load all 13 tools.
+- Seven live smoke tests (`tests/test_live.py`), run by `.github/workflows/live-tests.yml` on pushes to `main`, on the 1st and 15th, and by hand. Never on pull requests.
+
 ## [0.2.0] - 2026-11-27
 
 Pins `diffbot==3.4.1` (exact).

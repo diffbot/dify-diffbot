@@ -18,7 +18,7 @@ The installable plugin is in [`diffbot/`](diffbot/). Its [README](diffbot/README
 | Search people | same DQL endpoint, public professional profiles only |
 | Search news | same DQL endpoint, newest publication date first via `sortBy:date` |
 | Start crawl | `GET https://api.diffbot.com/v3/crawl` (create only; returns a job name) |
-| Crawl jobs | list / status / results / **delete (destructive)** on `/v3/crawl` and `/v3/crawl/data` |
+| Crawl jobs | list / status / results / **delete (destructive, off unless Allow delete is on)** on `/v3/crawl` and `/v3/crawl/data` |
 | Resolve entities | `POST https://nl.diffbot.com/v1/` |
 | Knowledge Graph query | `POST https://kg.diffbot.com/kg/v3/dql` (raw DQL; JSON/jsonl scrubbed, csv/xls/xlsx exports not) |
 | Knowledge Graph ontology | `GET https://kg.diffbot.com/kg/ontology` (no token; 24 h in-memory cache) |
@@ -44,9 +44,19 @@ pytest -q
 
 The exact `diffbot` SDK pin lives in `diffbot/requirements.txt`, which is on PyPI. `requirements-dev.txt` includes that file and does not contain a machine-local path.
 
-The tests serve every request from `httpx.MockTransport` and make no Diffbot calls. The wiring tests run against the pinned SDK in `diffbot/requirements.txt` and its native `verify_token`, `crawl_download`, and extract options.
+`pytest -q` serves every request from `httpx.MockTransport` and makes no Diffbot calls. The wiring tests run against the pinned SDK in `diffbot/requirements.txt` and its native `verify_token`, `crawl_download`, and extract options.
 
-GitHub CI (`.github/workflows/test.yml`) installs `diffbot/requirements.txt` and runs the full suite.
+GitHub CI (`.github/workflows/test.yml`) installs `diffbot/requirements.txt` and runs the full offline suite.
+
+### Live smoke tests
+
+`tests/test_live.py` makes seven real Diffbot API calls. It is deselected by default. To run it:
+
+```bash
+DIFFBOT_API_TOKEN=your-token pytest -q -m live --tb=short
+```
+
+`.github/workflows/live-tests.yml` runs it on pushes to `main`, on the 1st and 15th of each month, and on manual dispatch, never on pull requests. It reads the `DIFFBOT_API_TOKEN` repository secret. Until that secret is added, push and scheduled runs skip with a notice and a manual run fails.
 
 ## Release
 

@@ -1,6 +1,8 @@
 """Start a Diffbot crawl job. Returns the job name, never results."""
 
 import re
+import secrets
+import time
 from collections.abc import Generator
 from typing import Any
 
@@ -8,11 +10,16 @@ from dify_plugin import Tool
 from dify_plugin.entities.tool import ToolInvokeMessage
 
 from tools.client import DiffbotError, validate_public_http_url
-from tools.common import make_client, mapped_errors, messages, optional_text
+from tools.common import (
+    check_job_name,
+    make_client,
+    mapped_errors,
+    messages,
+    optional_text,
+)
 from tools.dql_builder import bounded_number
-from tools.sdk import crawl_start
+from tools.sdk import crawl_start, validate_api_url
 
-MAX_JOB_NAME = 30
 MAX_PATTERN = 1000
 MAX_HEADERS = 10
 MAX_HEADER = 500
@@ -45,6 +52,11 @@ def _int(parameters: dict[str, Any], name: str, *, minimum: int, maximum: int) -
     return int(bounded_number(value, label=name, minimum=minimum, maximum=maximum, integer=True))
 
 
+def _new_job_name() -> str:
+    # The random suffix keeps crawls started in the same second apart.
+    return f"dify-{int(time.time())}-{secrets.token_hex(2)}"
+
+
 def _seeds(raw: str) -> str:
     parts = raw.split()
     if not parts:
@@ -65,11 +77,8 @@ class CrawlStartTool(Tool):
         if name:
             # The crawler rejects names over 30 characters with HTTP 200 + errorCode 505
             # and creates nothing; the SDK raises APIError for it, but check here for a clearer message.
-            if not all(c.isalnum() or c in "-_." for c in name) or len(name) > MAX_JOB_NAME:
-                raise DiffbotError(
-                    f"job_name may use letters, digits, '-', '_' and '.' ({MAX_JOB_NAME} characters maximum)."
-                )
-            kwargs["job_name"] = name
+            check_job_name(name)
+        kwargs["job_name"] = name or _new_job_name()
         for param, key, low, high in (
             ("max_to_crawl", "max_to_crawl", 1, 10000),
             ("max_to_process", "max_to_process", 1, 10000),
@@ -117,9 +126,10 @@ class CrawlStartTool(Tool):
             kwargs["notify_email"] = email
         api_url = optional_text(tool_parameters, "api_url")
         if api_url:
-            kwargs["api_url"] = validate_public_http_url(api_url)
+            kwargs["api_url"] = validate_api_url(api_url)
 
-        client = make_client(self.runtime.credentials)
+        # Creating a crawl is a GET that changes state, so it is never retried.
+        client = make_client(self.runtime.credentials, retry=False)
         with client, mapped_errors(client):
             # watch=False always: polling would outlive the plugin's 300 s call limit.
             job_name = crawl_start(client, seeds, **kwargs)

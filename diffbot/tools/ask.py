@@ -68,6 +68,10 @@ class AskTool(Tool):
                     raise DiffbotError(
                         "Diffbot did not return valid JSON for that request. Try again or simplify the schema."
                     ) from None
+            if len(json.dumps(answer, default=str, ensure_ascii=False)) > MAX_ANSWER:
+                raise DiffbotError(
+                    f"The JSON answer is over {MAX_ANSWER} characters. Ask for less, or use a narrower json_schema."
+                )
             yield from messages(self, clip(json.dumps(answer, default=str), 4000), {"output": output, "answer": answer})
             return
 
@@ -90,6 +94,9 @@ class AskTool(Tool):
                 if truncated:
                     break
         answer_text = "".join(parts)
+        if not answer_text.strip():
+            # Also what an error event in the stream looks like: the SDK yields nothing for it.
+            raise DiffbotError("Diffbot returned an empty answer. Try again.")
         if not stream:
-            yield self.create_text_message(answer_text or "Diffbot returned an empty answer.")
+            yield self.create_text_message(answer_text)
         yield self.create_json_message({"output": "text", "answer": answer_text, "truncated": truncated})

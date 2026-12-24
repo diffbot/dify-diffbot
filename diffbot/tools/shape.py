@@ -12,6 +12,18 @@ from typing import Any
 
 TEXT_LIMIT = 4000
 SUMMARY_LIMIT = 6000
+OUTPUT_LIMIT = 200_000  # characters of JSON rows returned to the model
+EXTRA_FIELDS_LIMIT = 20_000  # characters of typed/requested fields per extracted object
+PAGE_LOOKUP_LIMIT = 20_000  # characters of page text for a lone url: web search
+WEB_RESULT_LIMIT = 50
+ENTITY_LIMIT = 25
+CRAWL_STRING_LIMIT = 500
+CRAWL_ROW_LIMIT = 50_000
+PAGE_TEXT_KEYS = frozenset({"text", "content", "markdown"})
+# Extract object keys the record already represents, or drops on purpose.
+EXTRACT_CORE_KEYS = frozenset(
+    {"type", "title", "author", "date", "siteName", "pageUrl", "text", "content", "markdown", "html"}
+)
 
 
 def clip(value: object, limit: int = TEXT_LIMIT) -> str:
@@ -142,7 +154,9 @@ def trim_extract(data: dict[str, Any]) -> dict[str, Any]:
         for obj in objects[:5]:
             if not isinstance(obj, dict):
                 continue
-            text = obj.get("markdown") or obj.get("text") or obj.get("html") or ""
+            # mode=llm (the Markdown format) and Analyze put the body in "content".
+            # There is no "html" fallback: page markup is never returned.
+            text = str(obj.get("content") or obj.get("markdown") or obj.get("text") or "")
             record = {
                 "type": obj.get("type"),
                 "title": clip(obj.get("title") or "", 300),
@@ -152,39 +166,92 @@ def trim_extract(data: dict[str, Any]) -> dict[str, Any]:
                 "pageUrl": obj.get("pageUrl") or obj.get("resolvedPageUrl") or obj.get("url"),
                 "text": clip(text, TEXT_LIMIT),
             }
-            trimmed.append({key: value for key, value in record.items() if value not in (None, "")})
+            record = {key: value for key, value in record.items() if value not in (None, "")}
+            record["truncated"] = len(text) > TEXT_LIMIT
+            # Typed fields (offerPrice, items, ...) and whatever the caller asked for.
+            extras = scrub_private(
+                {
+                    key: value
+                    for key, value in obj.items()
+                    if key not in EXTRACT_CORE_KEYS and value not in (None, "", [], {})
+                }
+            )
+            kept, omitted = fit_fields(extras, EXTRA_FIELDS_LIMIT)
+            record.update({key: value for key, value in kept.items() if key not in record})
+            if omitted:
+                record["omitted_fields"] = omitted
+            trimmed.append(record)
     payload: dict[str, Any] = {"objects": trimmed}
     if data.get("humanLanguage"):
         payload["humanLanguage"] = data.get("humanLanguage")
     if not trimmed:
-        payload["raw_preview"] = clip(json.dumps(data, default=str), TEXT_LIMIT)
+        # Key names only: an unexpected response can hold secrets in its values.
+        payload["note"] = "Diffbot returned no extracted objects."
+        payload["response_keys"] = [clip(str(key), 100) for key in list(data)[:50]]
     return payload
 
 
-def trim_web_search(data: dict[str, Any]) -> dict[str, Any]:
+def trim_web_search(data: dict[str, Any], *, content_limit: int = TEXT_LIMIT) -> dict[str, Any]:
+    items = data.get("search_results") or []
     results = []
-    for item in (data.get("search_results") or [])[:20]:
+    for item in items[:WEB_RESULT_LIMIT]:
         if not isinstance(item, dict):
             continue
+        content = str(item.get("content") or "")
         results.append(
             {
                 "score": item.get("score"),
                 "title": item.get("title"),
                 "pageUrl": item.get("pageUrl"),
                 "date": item.get("date"),
-                "content": clip(item.get("content") or "", TEXT_LIMIT),
+                "content": clip(content, content_limit),
+                "truncated": len(content) > content_limit,
             }
         )
+    results, cut = fit_rows(results, OUTPUT_LIMIT)
     return {
         "query": data.get("query"),
         "timeMs": data.get("timeMs"),
         "results": results,
+        "truncated": cut or len(items) > WEB_RESULT_LIMIT,
     }
 
 
+def _clip_strings(value: Any, key: str = "") -> tuple[Any, bool]:
+    """Clip every string at any depth; page text gets the larger limit."""
+    if isinstance(value, str):
+        limit = TEXT_LIMIT if key.lower() in PAGE_TEXT_KEYS else CRAWL_STRING_LIMIT
+        return clip(value, limit), len(value) > limit
+    if isinstance(value, dict):
+        pairs = {name: _clip_strings(item, str(name)) for name, item in value.items()}
+        return {name: item for name, (item, _) in pairs.items()}, any(cut for _, cut in pairs.values())
+    if isinstance(value, list):
+        items = [_clip_strings(item, key) for item in value]
+        return [item for item, _ in items], any(cut for _, cut in items)
+    return value, False
+
+
+def trim_crawl_rows(rows: list[Any]) -> tuple[list[Any], bool]:
+    """Scrub and size-limit crawl output. Returns the rows and whether anything was cut."""
+    trimmed = []
+    truncated = False
+    for row in rows:
+        row, cut = _clip_strings(scrub_private(row))
+        truncated = truncated or cut
+        # One oversized page must not crowd out every other row.
+        if isinstance(row, dict) and len(json.dumps(row, default=str)) > CRAWL_ROW_LIMIT:
+            row, omitted = fit_fields(row, CRAWL_ROW_LIMIT)
+            row["omitted_fields"] = omitted
+            truncated = True
+        trimmed.append(row)
+    kept, dropped = fit_rows(trimmed, OUTPUT_LIMIT)
+    return kept, truncated or dropped
+
+
 def trim_resolved_entities(data: dict[str, Any]) -> dict[str, Any]:
+    found = data.get("entities") or []
     entities = []
-    for entity in (data.get("entities") or [])[:25]:
+    for entity in found[:ENTITY_LIMIT]:
         if not isinstance(entity, dict):
             continue
         types = []
@@ -213,6 +280,7 @@ def trim_resolved_entities(data: dict[str, Any]) -> dict[str, Any]:
         "sentiment": data.get("sentiment"),
         "entities": entities,
         "dql_filter": dql_filter,
+        "truncated": len(found) > ENTITY_LIMIT,
     }
 
 
@@ -259,8 +327,27 @@ def fit_rows(rows: list[Any], limit: int) -> tuple[list[Any], bool]:
     kept: list[Any] = []
     used = 0
     for row in rows:
-        used += len(json.dumps(row, default=str))
+        used += len(json.dumps(row, default=str)) + 2  # the list separator
         if used > limit:
             return kept, True
         kept.append(row)
     return kept, False
+
+
+def fit_fields(fields: dict[str, Any], limit: int) -> tuple[dict[str, Any], list[str]]:
+    """Keep the ``fields`` that fit within ``limit`` characters of JSON.
+
+    An oversized field is skipped, so smaller later ones are still kept. Returns the
+    kept fields and the names of those left out.
+    """
+    kept: dict[str, Any] = {}
+    omitted: list[str] = []
+    used = 0
+    for key, value in fields.items():
+        size = len(json.dumps({key: value}, default=str))
+        if used + size > limit:
+            omitted.append(key)
+            continue
+        used += size
+        kept[key] = value
+    return kept, omitted

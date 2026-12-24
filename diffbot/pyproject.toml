@@ -1,6 +1,6 @@
 [project]
 name = "diffbot"
-version = "0.2.0"
+version = "0.3.0"
 description = "Diffbot web search, page extraction, and Knowledge Graph tools for Dify"
 readme = "README.md"
 requires-python = ">=3.12"

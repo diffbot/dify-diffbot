@@ -143,7 +143,7 @@ def test_extract_calls_analyze_and_truncates_text(session_factory):
                         "type": "article",
                         "title": "Story",
                         "pageUrl": "https://example.org/story",
-                        "text": "x" * 9000,
+                        "content": "x" * 9000,
                         "html": "<p>secret markup</p>",
                     }
                 ]
@@ -154,7 +154,9 @@ def test_extract_calls_analyze_and_truncates_text(session_factory):
     tool = ExtractTool.from_credentials({"diffbot_token": TOKEN})
     payload = _json_message(list(tool.invoke({"url": "https://example.org/story", "page_type": "auto"})))
     assert payload["objects"][0]["title"] == "Story"
+    assert payload["objects"][0]["text"].startswith("xxx")
     assert len(payload["objects"][0]["text"]) < 9000
+    assert payload["objects"][0]["truncated"] is True
     assert "html" not in payload["objects"][0]
 
 

@@ -10,8 +10,11 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
+import math
+import re
 import urllib.request
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, cast
@@ -26,6 +29,7 @@ from diffbot import (
     JobError,
     NotFoundError,
     RateLimitError,
+    RetryPolicy,
     ValidationError,
 )
 from diffbot.types import CrawlJob, ExtractResponse
@@ -33,13 +37,23 @@ from diffbot.types import CrawlJob, ExtractResponse
 from tools.client import (
     DiffbotError,
     check_public_host,
+    has_unsafe_characters,
     normalize_token,
     redact,
+    validate_public_http_url,
 )
+
+# httpx logs full request URLs, token included, at INFO.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 DEFAULT_TIMEOUT = 30.0
 MIN_TIMEOUT = 5.0
-MAX_TIMEOUT = 300.0  # dify_plugin's request ceiling is 300 s
+MAX_TIMEOUT = 300.0  # dify_plugin's request ceiling is 300 s (MAX_REQUEST_TIMEOUT in main.py)
+MAX_ATTEMPTS = 3
+RETRY_BUDGET = 270.0  # attempts x per-attempt timeout stays under this
+# The SDK waits this long past an Extract call's own server-side timeout.
+EXTRACT_TIMEOUT_MARGIN = 10.0
 
 INVALID_TOKEN = "Invalid or unauthorized Diffbot token."
 
@@ -111,10 +125,16 @@ def validate_base_url(value: str, label: str) -> str:
     value = value.strip()
     if len(value) > 2048:
         raise DiffbotError(f"{label} is too long.")
-    parsed = urlparse(value)
+    if has_unsafe_characters(value):
+        raise DiffbotError(f"{label} must not contain spaces or control characters.")
+    try:
+        parsed = urlparse(value)
+        username, password, hostname = parsed.username, parsed.password, parsed.hostname
+    except ValueError:
+        raise DiffbotError(f"{label} is not a valid URL.") from None
     if parsed.scheme != "https":
         raise DiffbotError(f"{label} must start with https://.")
-    if parsed.username or parsed.password:
+    if username or password:
         raise DiffbotError(f"{label} must not include a username or password.")
     if parsed.query or parsed.fragment or parsed.params:
         raise DiffbotError(f"{label} must not include a query string or fragment.")
@@ -124,15 +144,59 @@ def validate_base_url(value: str, label: str) -> str:
         raise DiffbotError(f"{label} has an invalid port.") from None
     if port not in (None, 443):
         raise DiffbotError(f"{label} must use the default https port.")
-    host = (parsed.hostname or "").rstrip(".").lower()
+    host = (hostname or "").rstrip(".").lower()
     check_public_host(host)
-    if host != ALLOWED_BASE_DOMAIN and not host.endswith("." + ALLOWED_BASE_DOMAIN):
+    if not _is_diffbot_host(host):
         raise DiffbotError(f"{label} must be a diffbot.com host.")
     return value.rstrip("/")
 
 
-def make_client(credentials: Mapping[str, Any] | None, *, transport: httpx.BaseTransport | None = None) -> Diffbot:
-    """Validate the credential form and return an SDK client behind the host guard."""
+def _is_diffbot_host(host: str) -> bool:
+    if not re.fullmatch(r"[a-z0-9.\-]+", host):
+        return False
+    return host == ALLOWED_BASE_DOMAIN or host.endswith("." + ALLOWED_BASE_DOMAIN)
+
+
+def validate_api_url(value: str) -> str:
+    """Check a crawl ``apiUrl``: an https Diffbot ``/v3/`` API, with no token in its query."""
+    value = validate_public_http_url(value)
+    parsed = urlparse(value)
+    if parsed.scheme != "https":
+        raise DiffbotError("api_url must start with https://.")
+    try:
+        port = parsed.port
+    except ValueError:
+        raise DiffbotError("api_url has an invalid port.") from None
+    if port not in (None, 443):
+        raise DiffbotError("api_url must use the default https port.")
+    if "\\" in value or not _is_diffbot_host((parsed.hostname or "").rstrip(".").lower()):
+        raise DiffbotError("api_url must be a diffbot.com host.")
+    if not parsed.path.startswith("/v3/"):
+        raise DiffbotError("api_url must be a Diffbot /v3/ API.")
+    if parsed.fragment:
+        raise DiffbotError("api_url must not include a fragment.")
+    if any(key.strip().lower() == "token" for key, _ in parse_qsl(parsed.query, keep_blank_values=True)):
+        raise DiffbotError("api_url must not include a token parameter.")
+    return value
+
+
+def attempts_for(timeout: float) -> int:
+    """Attempts (at least one) whose combined timeouts stay under ``RETRY_BUDGET``."""
+    return max(1, min(MAX_ATTEMPTS, math.ceil(RETRY_BUDGET / timeout) - 1))
+
+
+def make_client(
+    credentials: Mapping[str, Any] | None,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    retry: bool = True,
+    attempt_timeout: float | None = None,
+) -> Diffbot:
+    """Validate the credential form and return an SDK client behind the host guard.
+
+    ``retry=False`` is for calls that change state. ``attempt_timeout`` is a longer
+    per-call timeout the SDK will apply, so that retries are limited accordingly.
+    """
     credentials = credentials or {}
     raw = credentials.get("diffbot_token", "")
     token = normalize_token(raw if isinstance(raw, str) else "")
@@ -142,7 +206,10 @@ def make_client(credentials: Mapping[str, Any] | None, *, transport: httpx.BaseT
         value = credentials.get(field)
         if isinstance(value, str) and value.strip():
             bases[field] = validate_base_url(value, field)
-    return Diffbot(token, timeout=timeout, transport=GuardedTransport(transport), **bases)
+    policy: RetryPolicy | bool = False
+    if retry:
+        policy = RetryPolicy(max_attempts=attempts_for(max(timeout, attempt_timeout or 0)))
+    return Diffbot(token, timeout=timeout, retry=policy, transport=GuardedTransport(transport), **bases)
 
 
 def api_error_message(exc: BaseException, token: str) -> str:
@@ -184,8 +251,13 @@ def mapped_errors(client: Diffbot) -> Iterator[None]:
         raise DiffbotError(redact(str(exc), client.token)) from None
     except json.JSONDecodeError:
         raise DiffbotError("Diffbot returned a non-JSON response.") from None
+    except httpx.InvalidURL:
+        raise DiffbotError("The request is too long or has an invalid URL.") from None
     except (SdkError, httpx.HTTPError) as exc:
         raise DiffbotError(api_error_message(exc, client.token)) from None
+    except (AttributeError, IndexError, KeyError, TypeError):
+        # The SDK assumes a response shape; anything else surfaces as one of these.
+        raise DiffbotError("Diffbot returned an unexpected response.") from None
 
 
 # ---------------------------------------------------------------- credential check
@@ -226,6 +298,34 @@ def crawl_get_job(client: Diffbot, job_name: str) -> CrawlJob:
     return cast(CrawlJob, job)
 
 
+def _crawler_request(client: Diffbot, what: str, *, retryable: bool = True, **params: Any) -> dict[str, Any]:
+    """Call the crawler and reject its HTTP 200 + ``errorCode`` bodies, which the
+    SDK's list and delete calls treat as success."""
+    response = client.request(
+        "GET", client.crawler_url, params={"token": client.token, **params}, retryable=retryable
+    )
+    data = as_dict(response.json(), what)
+    code = data.get("errorCode")
+    if code:
+        if code in (401, 403):
+            raise DiffbotError(INVALID_TOKEN)
+        detail = redact(str(data.get("error") or "unknown error"), client.token)[:300]
+        raise DiffbotError(f"Diffbot {what} failed ({redact(str(code), client.token)[:20]}): {detail}")
+    return data
+
+
+def crawl_list(client: Diffbot) -> list[dict[str, Any]]:
+    jobs = _crawler_request(client, "crawl list").get("jobs", [])
+    if not isinstance(jobs, list) or not all(isinstance(job, dict) for job in jobs):
+        raise DiffbotError("Diffbot crawl list returned an unexpected response.")
+    return jobs
+
+
+def crawl_delete(client: Diffbot, job_name: str) -> None:
+    # A GET that changes state: never retried.
+    _crawler_request(client, "crawl delete", retryable=False, name=job_name, delete=1)
+
+
 def crawl_download(
     client: Diffbot, job_name: str, *, format: str = "json", type: str | None = None, num: int | None = None
 ) -> Any:
@@ -258,6 +358,8 @@ __all__ = [
     "verify_token",
     "extract",
     "crawl_start",
+    "crawl_list",
+    "crawl_delete",
     "crawl_get_job",
     "crawl_download",
 ]
