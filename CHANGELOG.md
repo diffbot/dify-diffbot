@@ -26,7 +26,7 @@ Hardening release. Still pins `diffbot==3.4.1`.
 - A missing hit count or an empty Ask answer looked like a real result. Both are now errors.
 - NLP and Resolve entities set `truncated` when entities are cut. Ask JSON output over 60,000 characters is an error. DQL JSON caps every top-level key, not only `data`.
 - Malformed URLs, over-long queries and unexpected response shapes now give plugin error messages instead of Python errors.
-- The `httpx` and `httpcore` loggers are held at WARNING, because their INFO lines include the token.
+- `httpx` INFO logs showed the token in request URLs. A filter on the `httpx` logger now writes `token=REDACTED`.
 
 ### Tests and CI
 

@@ -318,9 +318,43 @@ def test_crawl_api_url_keeps_its_query_string(serve):
     assert seen[0].url.params["apiUrl"] == api_url
 
 
-def test_http_loggers_do_not_log_request_urls():
-    for name in ("httpx", "httpcore"):
-        assert logging.getLogger(name).level == logging.WARNING
+def test_httpx_info_logs_redact_the_token(serve, caplog):
+    caplog.set_level(logging.INFO, logger="httpx")
+    seen = serve(_reply({"objects": []}))
+    _extract()
+    assert seen[0].url.params["token"] == TOKEN  # it really was in the request URL
+    logs = "\n".join(r.getMessage() for r in caplog.records if r.name == "httpx")
+    assert "HTTP Request" in logs
+    assert "token=REDACTED" in logs
+    assert TOKEN not in logs
+
+
+_LOGGED_URL = f"https://api.diffbot.com/v3/analyze?url=a&token={TOKEN}&mode=llm"
+
+
+@pytest.mark.parametrize(
+    "msg, args",
+    [
+        (f"GET {_LOGGED_URL}", None),
+        ("GET %s", (_LOGGED_URL,)),
+        ("GET %s %d", (httpx.URL(_LOGGED_URL), 200)),
+        ("GET %(url)s", ({"url": httpx.URL(_LOGGED_URL)},)),
+        ("GET %(url)s", ({"url": _LOGGED_URL},)),
+        ("GET https://api.diffbot.com/v3/analyze?url=a&token=%s&mode=llm", (TOKEN,)),
+    ],
+)
+def test_token_filter_scrubs_msg_and_args(msg, args):
+    record = logging.LogRecord("httpx", logging.INFO, __file__, 1, msg, args, None)
+    assert sdk.TokenRedactingFilter().filter(record) is True
+    assert "token=REDACTED&mode=llm" in record.getMessage()
+    assert TOKEN not in f"{record.msg} {record.args}"
+
+
+def test_token_filter_is_installed_once():
+    sdk.install_httpx_token_filter()
+    sdk.install_httpx_token_filter()
+    filters = logging.getLogger("httpx").filters
+    assert sum(isinstance(item, sdk.TokenRedactingFilter) for item in filters) == 1
 
 
 # ------------------------------------------------------------ 9: bad numbers and empty results

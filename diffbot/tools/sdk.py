@@ -43,10 +43,6 @@ from tools.client import (
     validate_public_http_url,
 )
 
-# httpx logs full request URLs, token included, at INFO.
-for _name in ("httpx", "httpcore"):
-    logging.getLogger(_name).setLevel(logging.WARNING)
-
 DEFAULT_TIMEOUT = 30.0
 MIN_TIMEOUT = 5.0
 MAX_TIMEOUT = 300.0  # dify_plugin's request ceiling is 300 s (MAX_REQUEST_TIMEOUT in main.py)
@@ -56,6 +52,56 @@ RETRY_BUDGET = 270.0  # attempts x per-attempt timeout stays under this
 EXTRACT_TIMEOUT_MARGIN = 10.0
 
 INVALID_TOKEN = "Invalid or unauthorized Diffbot token."
+
+_TOKEN_QUERY = re.compile(r"([?&]token=)[^&\s\"']+")
+
+
+def _redact_query(text: str) -> str:
+    return _TOKEN_QUERY.sub(r"\1REDACTED", text)
+
+
+def _scrub_log_value(value: Any) -> Any:
+    """``value`` with token query values redacted; unchanged values keep their type."""
+    if isinstance(value, Mapping):
+        return {key: _scrub_log_value(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return tuple(_scrub_log_value(item) for item in value)
+    if isinstance(value, (str, httpx.URL)):
+        text = str(value)
+        clean = _redact_query(text)
+        return value if clean == text else clean
+    return value
+
+
+class TokenRedactingFilter(logging.Filter):
+    """Redact ``token=`` query values: httpx logs full request URLs at INFO."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001 - never break logging
+            message = None
+        record.msg = _scrub_log_value(record.msg)
+        record.args = _scrub_log_value(record.args)
+        if message is not None:
+            clean = _redact_query(message)
+            try:
+                same = record.getMessage() == clean
+            except Exception:  # noqa: BLE001
+                same = False
+            if not same:  # e.g. "token=%s", with the value in args
+                record.msg, record.args = clean, None
+        return True
+
+
+def install_httpx_token_filter() -> None:
+    """Attach the redacting filter to the ``httpx`` logger once."""
+    logger = logging.getLogger("httpx")
+    if not any(isinstance(item, TokenRedactingFilter) for item in logger.filters):
+        logger.addFilter(TokenRedactingFilter())
+
+
+install_httpx_token_filter()
 
 
 class GuardedTransport(httpx.BaseTransport):
