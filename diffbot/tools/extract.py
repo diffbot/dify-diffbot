@@ -10,11 +10,13 @@ from dify_plugin.entities.tool import ToolInvokeMessage
 from tools.client import DiffbotError, normalize_page_url
 from tools.common import make_client, mapped_errors, messages, optional_text
 from tools.dql_builder import bounded_number
-from tools.sdk import as_dict, extract
+from tools.sdk import EXTRACT_TIMEOUT_MARGIN, as_dict, extract
 from tools.shape import summarize_lines, trim_extract
 
 PAGE_TYPES = {"auto", "article", "product", "discussion", "image", "video", "list", "event", "job"}
 CUSTOM_API = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+# Sibling /v3 (and account) endpoints, which are not Custom APIs.
+RESERVED_APIS = {"crawl", "bulk", "custom", "account", "search"}
 
 
 FIELD_PATTERN = re.compile(r"^[A-Za-z0-9_.*,\-]{1,500}$")
@@ -85,12 +87,15 @@ class ExtractTool(Tool):
         custom_api = optional_text(tool_parameters, "custom_api")
         if custom_api and not CUSTOM_API.fullmatch(custom_api):
             raise DiffbotError("custom_api may use letters, digits, '-' and '_' (100 characters maximum).")
+        if custom_api.lower() in RESERVED_APIS:
+            raise DiffbotError("custom_api must name a Custom API, not a built-in Diffbot endpoint.")
         output_format = optional_text(tool_parameters, "format").lower() or "markdown"
         if output_format not in {"markdown", "json"}:
             raise DiffbotError("format must be markdown or json.")
 
         options = _extract_options(tool_parameters)
-        client = make_client(self.runtime.credentials)
+        attempt_timeout = options["timeout"] / 1000 + EXTRACT_TIMEOUT_MARGIN if "timeout" in options else None
+        client = make_client(self.runtime.credentials, attempt_timeout=attempt_timeout)
         with client, mapped_errors(client):
             data = as_dict(
                 extract(
@@ -112,7 +117,8 @@ class ExtractTool(Tool):
                 lines.append(obj["pageUrl"])
             if obj.get("text"):
                 lines.append(obj["text"][:800])
-        if not lines and payload.get("raw_preview"):
-            lines.append(payload["raw_preview"][:800])
+        if not lines:
+            lines.append(payload["note"])
+            lines.append(f"Response keys: {', '.join(payload['response_keys'])}"[:800])
         summary = summarize_lines(f"Diffbot extract for {url}", lines)
         yield from messages(self, summary, payload)

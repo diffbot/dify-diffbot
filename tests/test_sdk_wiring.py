@@ -296,7 +296,7 @@ def test_crawl_download_job_error_shows_the_reason(serve):
 def test_crawl_delete_is_not_retried(serve):
     seen = serve(lambda r: httpx.Response(503, json={"message": "down"}))
     with pytest.raises(DiffbotError):
-        _jobs({"action": "delete", "job_name": "j1"})
+        _jobs({"action": "delete", "job_name": "j1", "allow_delete": True})
     assert len(seen) == 1
     assert seen[0].url.params["delete"] == "1"
 

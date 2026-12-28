@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import socket
+import unicodedata
 from urllib.parse import urlparse
 
 TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9._~+\-]{16,256}$")
@@ -18,6 +20,8 @@ BLOCKED_HOSTS = {
     "metadata.google.internal",
     "metadata.google",
 }
+# Every label is a decimal, octal or hex number: an IPv4 address in some notation.
+_NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+))*$")
 
 
 class DiffbotError(Exception):
@@ -44,6 +48,11 @@ def normalize_token(raw: str) -> str:
     return cleaned
 
 
+def has_unsafe_characters(url: str) -> bool:
+    """True for whitespace or control characters, which URL parsers silently drop or keep."""
+    return any(char.isspace() or unicodedata.category(char) == "Cc" for char in url)
+
+
 def validate_public_http_url(url: str) -> str:
     """Allow only http(s) URLs whose host is not an obvious local or metadata target.
 
@@ -57,17 +66,23 @@ def validate_public_http_url(url: str) -> str:
         raise DiffbotError("A page URL is required.")
     if len(url) > 2048:
         raise DiffbotError("URL is too long.")
-    parsed = urlparse(url)
+    if has_unsafe_characters(url):
+        raise DiffbotError("URL must not contain spaces or control characters.")
+    try:
+        parsed = urlparse(url)
+        username, password, hostname = parsed.username, parsed.password, parsed.hostname
+    except ValueError:
+        raise DiffbotError("URL is not valid.") from None
     if parsed.scheme not in {"http", "https"}:
         raise DiffbotError("URL must start with http:// or https://.")
-    if parsed.username or parsed.password:
+    if username or password:
         raise DiffbotError("URL must not include a username or password.")
-    check_public_host(parsed.hostname or "")
+    check_public_host(hostname or "")
     return url
 
 
 def check_public_host(hostname: str) -> None:
-    """Reject empty, local-named, metadata, and private/loopback literal hosts."""
+    """Reject empty, local-named, metadata, and non-global literal hosts."""
     host = hostname.rstrip(".").lower()
     if not host:
         raise DiffbotError("URL must include a host.")
@@ -76,9 +91,17 @@ def check_public_host(hostname: str) -> None:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return
+        if not _NUMERIC_HOST.fullmatch(host):
+            return  # a name; the plugin does no DNS lookups
+        try:
+            # Shorthand, integer, octal and hex forms such as 127.1 or 2130706433.
+            ip = ipaddress.ip_address(socket.inet_aton(host))
+        except OSError:
+            raise DiffbotError("URL host is not allowed.") from None
+    ip = getattr(ip, "ipv4_mapped", None) or ip
     if (
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_reserved

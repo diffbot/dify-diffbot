@@ -5,11 +5,12 @@ identity:
     en_US: Crawl jobs
 description:
   human:
-    en_US: "List Diffbot crawl jobs, check one's status, fetch its results, or delete it. Delete is destructive: it permanently removes the job and its collected data."
+    en_US: "List Diffbot crawl jobs, check one's status, fetch its results, or delete it. Delete is destructive: it permanently removes the job and its collected data, and works only when the workflow builder turns on Allow delete."
   llm: >
     Manage Diffbot crawl jobs. action list shows all jobs; status shows one job's progress;
     results returns up to 1000 rows (truncated) of its output; delete PERMANENTLY removes the job and its data,
-    so only use delete when the user explicitly asks for it. job_name is required except for list.
+    so only use delete when the user explicitly asks for it. Delete is refused unless the workflow
+    builder has enabled it. job_name is required except for list.
 parameters:
   - name: action
     type: select
@@ -68,6 +69,16 @@ parameters:
     human_description:
       en_US: "Results only: most rows to return (1-1000). Larger results are truncated."
     llm_description: "Results only: most rows to return (1-1000). Larger results are truncated."
+  - name: allow_delete
+    type: boolean
+    required: false
+    form: form
+    default: false
+    label:
+      en_US: Allow delete
+    human_description:
+      en_US: "Off by default. Turn on to let this node's delete action permanently remove crawl jobs. In an agent, the model chooses which job."
+    llm_description: Set by the workflow builder. Leave unset.
 extra:
   python:
     source: tools/crawl_jobs.py

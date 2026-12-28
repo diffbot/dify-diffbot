@@ -7,6 +7,7 @@ the string and add another clause.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 
 from tools.client import DiffbotError
@@ -62,6 +63,8 @@ def bounded_number(
         number = float(value)
     except (TypeError, ValueError) as exc:
         raise DiffbotError(f"{label} must be a number.") from exc
+    if not math.isfinite(number):
+        raise DiffbotError(f"{label} must be a finite number.")
     if number < minimum or number > maximum:
         raise DiffbotError(f"{label} must be between {minimum:g} and {maximum:g}.")
     if integer:

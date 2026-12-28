@@ -37,7 +37,7 @@ parameters:
     label:
       en_US: Industry category
     human_description:
-      en_US: Knowledge Graph category name. Free text that is not an exact category often returns nothing.
+      en_US: Knowledge Graph category name, matched ignoring case. Text that matches no category is rejected with suggestions.
     llm_description: Exact categories.name value, for example Software Companies. This v1 tool does not resolve free text to the taxonomy.
   - name: city
     type: string

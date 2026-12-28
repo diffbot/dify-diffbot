@@ -35,8 +35,9 @@ class ResolveEntitiesTool(Tool):
             lines.append(f"- {entity.get('name') or 'Unnamed'}{suffix}{linked}")
         if payload.get("dql_filter"):
             lines.append(f"DQL filter: {payload['dql_filter']}")
+        cut = " More were found and left out." if payload["truncated"] else ""
         summary = summarize_lines(
-            f"Resolved {len(payload['entities'])} entities from the supplied text.",
+            f"Resolved {len(payload['entities'])} entities from the supplied text.{cut}",
             lines,
         )
         yield from messages(self, summary, payload)

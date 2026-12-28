@@ -62,6 +62,7 @@ class NlpTool(Tool):
             resolved = trim_resolved_entities(data)
             payload["entities"] = resolved["entities"]
             payload["dql_filter"] = resolved["dql_filter"]
+            truncated = resolved["truncated"]
         for key in ("sentiment", "language", "summary"):
             if key in data:
                 payload[key] = data[key]

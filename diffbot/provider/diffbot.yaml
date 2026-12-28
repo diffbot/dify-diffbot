@@ -30,7 +30,7 @@ credentials_for_provider:
     placeholder:
       en_US: "30"
     help:
-      en_US: Seconds to wait for each Diffbot call, from 5 to 300. Leave blank for 30.
+      en_US: Seconds to wait for each Diffbot call, from 5 to 300. Leave blank for 30. Longer timeouts allow fewer retries.
   api_base:
     type: text-input
     required: false

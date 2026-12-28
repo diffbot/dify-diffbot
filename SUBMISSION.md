@@ -4,16 +4,16 @@ This is the runbook for publishing the plugin from the Diffbot organization. The
 
 ## Status (29 November 2026, Pacific/Honolulu)
 
-**Submitted.** The official `v0.2.0` package is in [langgenius/dify-plugins#4038](https://github.com/langgenius/dify-plugins/pull/4038):
+**Merged on 29 November 2026.** The official `v0.2.0` package was submitted in [langgenius/dify-plugins#4038](https://github.com/langgenius/dify-plugins/pull/4038):
 
 - Path: `diffbot/diffbot/diffbot-0.2.0.difypkg`
 - Version: `0.2.0` (manifest author `diffbot`, name `diffbot`)
 - Package: the GitHub Release asset from https://github.com/diffbot/dify-diffbot/releases/tag/v0.2.0 (70,958 bytes, 44 files, sha256 `50c81aa65fb3a3392e299a061d0cf785364e309c2e86c5c38f5460626af1e688`, `dify plugin checksum` `988812c08e9a5faaf47468fb9b93875b89e794505648c0185774aff1c66bead7`)
-- The PR was opened from Andrew Wessels' (`shixish`) fork on behalf of the Diffbot organization. It is not a draft. It changes only that one `.difypkg`.
+- The PR was opened from Andrew Wessels' (`shixish`) fork on behalf of the Diffbot organization. It changed only that one `.difypkg`.
 
 Andrew installed `v0.2.0` in Dify via Install plugin from GitHub, used the plugin, and reported that it works and looks good. That was not an exhaustive feature test, and the PR does not separately attest Community Edition versus Dify Cloud. A full live API smoke test of every tool, including crawl, has not been rerun for this submission. The short Marketplace description wording is still on Jerome's list to confirm; it was not treated as a blocker.
 
-Do not open a second marketplace PR to fix review comments. Push to the same branch (`shixish:add-diffbot-0.2.0`). Do not comment on the PR unless a reviewer asks something that needs a reply.
+Later versions go in a new marketplace PR (see "Pull request layout" below).
 
 ## Requirements checked
 
@@ -92,12 +92,12 @@ Automated CI runs when the PR is opened, updated, or marked ready. A green check
 
 Reviewers usually check that the manifest, README, privacy policy, and PR agree; that sensitive capabilities (URL fetch, crawl, webhooks, personal data) are disclosed and constrained; and that dependency and warning notes are credible. They may ask about the testing limitation, the undocumented Ask endpoint, unscrubbed DQL export files, `click`/`rich` as SDK transitive dependencies, or whether the PR author (`shixish`) may publish under the `diffbot` author name.
 
-## Follow-ups (not required to keep the PR open)
+## Follow-ups
 
-- Rerun a live API smoke test of every tool, including crawl (`obeyRobots` default, start → status → results → delete on a small job whose name is 30 characters or fewer).
+- Rerun a live API smoke test of every tool, including crawl (`obeyRobots` default, start → status → results → delete, with Allow delete on, on a small job whose name is 30 characters or fewer). `tests/test_live.py` covers only part of this.
 - If a reviewer wants an OSV-clean validator run, rerun when that database is reachable.
 - Jerome's wording review of the short description: "Search the web, extract pages, and look up organizations, people, and news in the Diffbot Knowledge Graph."
-- After merge: confirm the Marketplace listing, then the Creator Center plugin page.
+- Confirm the Marketplace listing, then the Creator Center plugin page.
 
 ## Historical 0.1.0 validator numbers
 
